@@ -10,14 +10,14 @@
   所以這裡不能寫入密碼、學生名單、考題或試算表網址。後端網址寫在 config.js。
 -->
 <script>
-// 在 GAS 備用網址開啟時由 Google 控管來源；在 GitHub 上則限制網頁只能連到 Google 的後端、字型與影片。
+// 在 GAS 備用網址開啟時由 Google 控管來源；在 GitHub 上則限制網頁只能連到 Google 的後端、字型、影片與雲端硬碟檔案。
 var IN_GAS = /\.googleusercontent\.com$/.test(location.hostname);
 if (!IN_GAS) {
   var csp = document.createElement('meta');
   csp.httpEquiv = 'Content-Security-Policy';
   csp.content = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; "
     + "font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://script.google.com https://script.googleusercontent.com; "
-    + "frame-src https://www.youtube-nocookie.com https://drive.google.com; form-action 'none'; base-uri 'none'";
+    + "frame-src 'self' https://www.youtube-nocookie.com https://drive.google.com https://docs.google.com; form-action 'none'; base-uri 'none'";
   document.head.append(csp);
 }
 </script>
@@ -100,6 +100,7 @@ td.wrap{white-space:normal;min-width:200px}
 .chart{position:relative}.chart svg{display:block;width:100%;height:auto}.chart text{font-size:12px;fill:#56677A}
 .tip{position:absolute;pointer-events:none;background:var(--navy);color:#fff;font-size:13px;padding:6px 10px;border-radius:6px;transform:translate(-50%,-100%);white-space:nowrap}
 dialog{border:0;border-radius:14px;padding:24px;width:min(720px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;color:#1B2B3C;background:#fff}
+dialog.full{width:calc(100vw - 16px);height:calc(100vh - 16px);max-width:none;max-height:none;padding:12px;grid-template-rows:auto minmax(0,1fr);gap:10px}.page-frame{width:100%;height:100%;border:1px solid var(--line);border-radius:8px;background:#fff}
 dialog.narrow{width:min(440px,calc(100vw - 24px))}dialog.wide{width:min(960px,calc(100vw - 24px))}dialog::backdrop{background:rgba(15,30,45,.55)}
 .fields{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px}.fields>*{grid-column:span 6}.fields>.third{grid-column:span 2}.fields>.half{grid-column:span 3}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:50;background:var(--navy);color:#fff;padding:11px 20px;border-radius:8px;max-width:calc(100vw - 32px);width:max-content}
@@ -122,10 +123,10 @@ dialog.narrow{width:min(440px,calc(100vw - 24px))}dialog.wide{width:min(960px,ca
 <script src="config.js"></script>
 <script>
 'use strict';
-const VERSION = '3.0';   // 須與 Code.gs 的 VERSION 相同
+const VERSION = '3.1';   // 須與 Code.gs 的 VERSION 相同
 // 以下清單須與 Code.gs 相同。
-const KINDS = ['重點整理', '講義', '影片', '互動實驗', '圖片', '練習', '歷屆試題', '實驗活動', '網站', '其他'];
-const MEDIA_KINDS = ['影片', '互動實驗', '圖片'];
+const KINDS = ['重點整理', '講義', '影片', '互動實驗', '圖片', '練習', '歷屆試題', '實驗活動', '網站', '音訊', '其他'];
+const MEDIA_KINDS = ['影片', '互動實驗', '圖片', '音訊'];
 const ZONE_TYPES = [['subject', '科目'], ['exam', '考試複習'], ['links', '連結']];
 // 標楷體在手機上通常沒有安裝，會自動改用外觀相近的霞鶩文楷。代碼須與 Code.gs 的 FONTS 相同。
 const FONTS = {
@@ -224,7 +225,7 @@ function send(action, payload) {
     .then(r => r.json()).catch(() => { throw lost(); });
 }
 async function call(action, payload) {
-  const safe = ['boot', 'login', 'load', 'admin'].includes(action);   // 重送也不會造成重複資料
+  const safe = ['boot', 'login', 'load', 'admin', 'page'].includes(action);   // 重送也不會造成重複資料
   let res;
   for (let attempt = 0; ; attempt++) {
     let error = null;
@@ -544,32 +545,61 @@ function mediaBody(d, all) {
     kinds.length > 1 && h('div', { class: 'chips', role: 'group', 'aria-label': '類型' }, chip('kind', '', '全部類型'), kinds.map(k => chip('kind', k, k))),
     zones.length > 1 && h('div', { class: 'chips', role: 'group', 'aria-label': '科目' }, chip('from', '', '全部科目'), zones.map(z => chip('from', z.ID, z.Title))),
     list.length ? h('div', { class: 'panel list' }, list.map(i => itemCard(i, { place: true, brief: true }))) : emptyPanel('沒有符合的內容。'),
-    editing() && h('p', { class: 'on-bg' }, '各科類型為影片、互動實驗、圖片的內容會自動出現在這裡，不必重複新增。'));
+    editing() && h('p', { class: 'on-bg' }, '各科類型為影片、互動實驗、圖片、音訊的內容會自動出現在這裡，不必重複新增。'));
 }
-/** YouTube 與雲端硬碟的影片可以直接在頁面播放，其他連結另開分頁。 */
+/** YouTube 影片與雲端硬碟的單一檔案可以直接在頁面觀看，其他連結另開分頁。 */
 function embedUrl(i) {
   const url = safeUrl(i.URL);
-  if (!url || i.Kind !== '影片') return null;
+  if (!url) return null;
   const yt = url.match(/^https:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/)|youtu\.be\/)([\w-]{11})/);
   if (yt) return 'https://www.youtube-nocookie.com/embed/' + yt[1];
   const drive = url.match(/^https:\/\/drive\.google\.com\/(?:file\/d\/|open\?id=)([\w-]{20,})/);
   return drive ? 'https://drive.google.com/file/d/' + drive[1] + '/preview' : null;
 }
+const PLAY_LABELS = { '影片': '播放影片', '音訊': '播放音訊' };
+/* ───── 互動網頁（老師從備課網站發布） ───── */
+/** 內容在瀏覽器解壓縮。 */
+async function unpack(data) {
+  if (typeof DecompressionStream === 'undefined') throw new Error('這個瀏覽器太舊，無法開啟互動網頁。請更新瀏覽器，或改用電腦的 Chrome。');
+  const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
+/** 隔離的網頁不能使用瀏覽器儲存空間，直接取用會中斷程式，所以換成只存在記憶體的版本。關閉後，填過的內容不會保留。 */
+function withStorage(html) {
+  const shim = '<script>(function(){function make(){var d={};return{getItem:function(k){return Object.prototype.hasOwnProperty.call(d,k)?d[k]:null},setItem:function(k,v){d[k]=String(v)},removeItem:function(k){delete d[k]},clear:function(){d={}},key:function(n){return Object.keys(d)[n]||null},get length(){return Object.keys(d).length}}}'
+    + '["localStorage","sessionStorage"].forEach(function(n){try{Object.defineProperty(window,n,{value:make(),configurable:true})}catch(e){}})})()<\/script>';
+  const at = html.match(/^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i);
+  return at ? at[0] + shim + html.slice(at[0].length) : '<!DOCTYPE html>' + shim + html;
+}
+async function openPage(i) {
+  const html = withStorage(await unpack((await call('page', { id: i.ID })).data));
+  // 不給 allow-same-origin：網頁裡的程式讀不到登入資料，也碰不到學生網站。
+  const attrs = { class: 'page-frame', title: i.Title, sandbox: 'allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox', allow: 'fullscreen' };
+  openDialog(i.Title, (close, d) => {
+    if (inGas()) return h('iframe', Object.assign(attrs, { srcdoc: html }));
+    const frame = h('iframe', Object.assign(attrs, { src: 'player.html' }));
+    const ready = e => { if (e.source === frame.contentWindow && e.data === 'aron-player-ready') { clearTimeout(late); frame.contentWindow.postMessage({ aronPage: html }, '*'); } };
+    const late = setTimeout(() => { if (frame.isConnected) toast(isTeacher() ? '播放器沒有回應。請確認 GitHub 儲存庫裡有 player.html。' : '互動網頁無法開啟，請重新整理，或告訴老師。', true); }, 10000);
+    window.addEventListener('message', ready);
+    d.addEventListener('close', () => { clearTimeout(late); window.removeEventListener('message', ready); });
+    return frame;
+  }, 'full');
+}
 function itemCard(i, opt) {
   const url = safeUrl(i.URL), embed = embedUrl(i), lab = LABS.find(l => l.id === i.Lab), z = zoneOf(i.ZoneID), u = unitOf(i.UnitID);
-  const text = i.Content && prose(i.Content), player = h('div');
+  const text = i.Content && prose(i.Content), player = h('div'), playLabel = PLAY_LABELS[i.Kind] || '直接觀看';
   const long = opt.brief && (i.Content.length > 180 || i.Content.split('\n').length > 4);
   if (long) text.classList.add('clamp');
   const play = embed && h('button', { class: 'small', onclick: e => {
     const on = player.firstChild;
     player.replaceChildren(...(on ? [] : [h('iframe', { class: 'video', src: embed, title: i.Title, allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen', allowfullscreen: true, referrerpolicy: 'strict-origin-when-cross-origin' })]));
-    e.currentTarget.textContent = on ? '播放影片' : '關閉影片';
-  } }, '播放影片');
+    e.currentTarget.textContent = on ? playLabel : '關閉';
+  } }, playLabel);
   return h('article', { class: 'item' + (i.Active ? '' : ' off') },
     h('div', { class: 'row' }, h('span', { class: 'tag' }, i.Kind), h('h3', {}, i.Title), !i.Active && h('span', { class: 'tag off' }, '隱藏中'), editing() && i.TargetClass && h('span', { class: 'tag warn' }, '班級 ' + i.TargetClass)),
     opt.place && z && h('p', { class: 'muted' }, link('z/' + z.ID + (u ? '/' + u.ID : ''), {}, [z.Title, u && u.Title].filter(Boolean).join('，'))),
     text, long && h('div', {}, h('button', { class: 'plain small', onclick: e => { const c = text.classList.toggle('clamp'); e.currentTarget.textContent = c ? '看全文' : '收合'; } }, '看全文')),
-    (lab || url) && h('div', { class: 'row' }, lab && h('button', { class: 'small', onclick: () => openLab(lab) }, '開始實驗'), play,
+    (lab || url || i.Page) && h('div', { class: 'row' }, i.Page && h('button', { class: 'small', onclick: e => busy(e.currentTarget, () => openPage(i)) }, '開啟互動網頁'), lab && h('button', { class: 'small', onclick: () => openLab(lab) }, '開始實驗'), play,
       url && h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, embed ? '在新分頁開啟' : '開啟連結')), player,
     editing() && itemTools(i, opt.siblings));
 }
@@ -788,7 +818,7 @@ function editItem(item, zone, unit) {
   const unitOptions = id => [['', '不指定'], ...d.units.filter(u => u.ZoneID === id).map(u => [u.ID, u.Title])];
   openDialog(item ? '編輯內容' : '新增內容', (close, dialog) => editForm([
     ['Title', '標題', 'text'], ['ZoneID', '內容區', d.zones.map(z => [z.ID, z.Title]), '', 'half'], ['UnitID', '單元', unitOptions(data.ZoneID), '', 'half'],
-    ['Kind', '類型', KINDS.map(k => [k, k]), '影片、互動實驗、圖片會自動出現在多媒體資源', 'half'], ['Lab', '內建互動實驗', [['', '不使用'], ...LABS.map(l => [l.id, l.name])], '', 'half'],
+    ['Kind', '類型', KINDS.map(k => [k, k]), '影片、互動實驗、圖片、音訊會自動出現在多媒體資源', 'half'], ['Lab', '內建互動實驗', [['', '不使用'], ...LABS.map(l => [l.id, l.name])], '', 'half'],
     ['URL', '網址（選填）', 'url', '雲端硬碟檔案要先把分享設定改成「知道連結的任何人」，學生才打得開'], ['Content', '內容（選填）', 'rich'],
     ...(exams.length ? [['AlsoIn', '同時放進考試複習區', { many: exams }, '同一份內容只要編輯一次']] : []),
     ['TargetClass', '適用班級', 'text', CLASS_HINT], ['Active', '顯示給學生', 'check', '不勾選就先存成隱藏，之後再顯示']
@@ -819,7 +849,7 @@ function adminView() {
   }
   const pending = state.admin.comments.filter(c => c.Status === 'pending').length;
   const tabs = [['overview', '總覽', overview], ['comments', '留言' + (pending ? '（' + pending + '）' : ''), commentsAdmin], ['users', '學生帳號', usersAdmin], ['items', '內容總表', itemsAdmin],
-    ['zones', '內容區', zonesAdmin], ['paste', '從備課網站帶入', pasteAdmin], ['settings', '網站設定', settingsAdmin], ['audit', '操作紀錄', auditAdmin]];
+    ['zones', '內容區', zonesAdmin], ['bridge', '備課網站連線', bridgeAdmin], ['paste', '從備課網站帶入', pasteAdmin], ['settings', '網站設定', settingsAdmin], ['audit', '操作紀錄', auditAdmin]];
   const tab = tabs.find(t => t[0] === state.route[1]) || tabs[0];
   return h('div', { class: 'admin' }, h('nav', { 'aria-label': '管理選單' }, tabs.map(t => link('admin/' + t[0], { 'aria-current': t === tab ? 'page' : null }, t[1]))), tab[2]());
 }
@@ -972,7 +1002,7 @@ function itemsAdmin() {
     body.replaceChildren(...(rows.length ? rows.map(i => h('tr', {}, h('td', {}, box(picked.has(i.ID), '選取 ' + i.Title, on => on ? picked.add(i.ID) : picked.delete(i.ID))),
       h('td', { class: 'wrap' }, i.Title), h('td', {}, i.Kind), h('td', { class: 'wrap' }, [(zoneOf(i.ZoneID) || {}).Title, (unitOf(i.UnitID) || {}).Title].filter(Boolean).join('，')),
       h('td', {}, h('span', { class: 'tag ' + (i.Active ? 'ok' : 'off') }, i.Active ? '顯示中' : '隱藏中')),
-      h('td', {}, h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, h('button', { class: 'plain small', onclick: () => editItem(i) }, '編輯'), safeUrl(i.URL) && h('a', { href: i.URL, target: '_blank', rel: 'noopener noreferrer' }, '開啟')))))
+      h('td', {}, h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, h('button', { class: 'plain small', onclick: () => editItem(i) }, '編輯'), i.Page && h('button', { class: 'plain small', onclick: e => busy(e.currentTarget, () => openPage(i)) }, '開啟'), safeUrl(i.URL) && h('a', { href: i.URL, target: '_blank', rel: 'noopener noreferrer' }, '開啟')))))
       : [h('tr', {}, h('td', { colspan: 6 }, '沒有符合的內容。'))]));
     drawBar();
   };
@@ -1052,6 +1082,24 @@ function pasteAdmin() {
         p.items = null; state.itemFilter = { zone: '', show: 'false' }; await refresh();
         toast(`帶入 ${total.added} 筆` + (total.skipped ? `，${total.skipped} 筆先前已帶入` : '') + (total.unknown ? `，${total.unknown} 筆的科目不在這個網站` : '') + '。');
       }) }, '帶入資源'))));
+}
+function bridgeAdmin() {
+  const on = state.admin.bridge;
+  const make = async () => {
+    const r = await call('newBridge'), code = (API_URL || r.url) + '#' + r.key;
+    state.admin.bridge = true; render();
+    openDialog('連線碼', () => {
+      const box = h('textarea', { readonly: true, 'aria-label': '連線碼' }); box.value = code;
+      return h('div', { class: 'stack' }, h('p', {}, '整段複製，貼到備課網站的「NotebookLM → 連接學生網站」。關閉後就不會再顯示。'), box,
+        h('div', {}, h('button', { onclick: () => { box.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) { /* 改用手動複製 */ } toast(ok ? '已複製。' : '請按 Ctrl+C 複製。', !ok); } }, '複製連線碼')),
+        h('p', { class: 'note-box' }, '連線碼像密碼一樣，不要傳給別人，也不要放到 GitHub。'));
+    });
+  };
+  return section('備課網站連線', h('div', { class: 'panel stack' },
+    h('p', {}, h('span', { class: 'tag ' + (on ? 'ok' : 'off') }, on ? '已產生連線碼' : '尚未連線')),
+    h('p', {}, '連線後，你可以在備課網站直接把資源和 NotebookLM 成品發布到這裡。備課網站只能新增、更新或隱藏它發布的內容，讀不到學生帳號和留言。'),
+    h('div', { class: 'row' }, h('button', { onclick: e => on ? ask('重新產生連線碼', '舊的連線碼會立刻失效，備課網站要重新連接。已發布的內容不受影響。', '重新產生', make) : busy(e.currentTarget, make) }, on ? '重新產生連線碼' : '產生連線碼'),
+      on && h('button', { class: 'danger', onclick: () => ask('中斷連線', '備課網站將不能再發布內容。已發布的內容不受影響。', '中斷連線', async () => { await call('removeBridge'); state.admin.bridge = false; render(); toast('已中斷連線。'); }, 'danger') }, '中斷連線'))));
 }
 function settingsAdmin() {
   const s = state.data.settings, on = k => s[k] === 'true';
